@@ -1,11 +1,19 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import 'package:appwrite/appwrite.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:fourteen_november/theme/app_colors.dart';
 import 'package:fourteen_november/features/user/user.dart';
 import 'package:fourteen_november/shared/default_app_bar.dart';
 import 'package:fourteen_november/services/hive/hive_service.dart';
 import 'package:fourteen_november/features/gym/data/gym_repository.dart';
+
+String _syncError(Object error) {
+  if (error is AppwriteException) {
+    return 'Appwrite: ${error.type ?? error.code ?? "connection failed"}. Refresh and retry.';
+  }
+  return 'Could not confirm sync. Refresh and retry.';
+}
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 DateTime _date(dynamic value) => DateTime.parse(value as String);
@@ -35,13 +43,56 @@ class _GymScreenState extends State<GymScreen> {
       await repo.refresh();
     } catch (_) {
       if (!mounted) return;
-      showError('Could not refresh gym data. Showing saved entries.');
+      showMessage('Could not refresh gym data. Showing saved entries.');
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
-  void showError(String message) => ScaffoldMessenger.of(
+  Future<void> importLocal() async {
+    final profile = UserProviderService().current;
+    if (profile == null || profile.id != repo.userId) {
+      showMessage('Select your profile and reopen Gym.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sync saved gym entries?'),
+        content: Text(
+          'Upload all ${repo.localOnly.length} device-only entries to ${profile.name}’s gym history? These older entries have no profile attached.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sync entries'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => loading = true);
+    try {
+      await repo.importLocal();
+      if (mounted) {
+        showMessage(
+          repo.localOnly.isEmpty
+              ? 'Gym entries synced.'
+              : 'Overlapping terms were kept on this device.',
+        );
+      }
+    } catch (error) {
+      if (mounted) showMessage(_syncError(error));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void showMessage(String message) => ScaffoldMessenger.of(
     context,
   ).showSnackBar(SnackBar(content: Text(message)));
 
@@ -93,6 +144,22 @@ class _GymScreenState extends State<GymScreen> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
           children: [
+            if (repo.localOnly.isNotEmpty)
+              _card(
+                Column(
+                  children: [
+                    Text(
+                      '${repo.localOnly.length} gym entries saved only on this device',
+                    ),
+                    TextButton.icon(
+                      onPressed: loading ? null : importLocal,
+                      icon: const Icon(Icons.cloud_upload_outlined),
+                      label: const Text('Sync saved entries'),
+                    ),
+                  ],
+                ),
+              ),
+            if (loading) const LinearProgressIndicator(),
             Text(
               'Your training days',
               style: Theme.of(
@@ -347,8 +414,9 @@ class _GymScreenState extends State<GymScreen> {
     }
     try {
       await repo.addLog(selected);
-    } catch (_) {
-      if (mounted) showError('Could not save session. Refresh and try again.');
+      if (mounted) showMessage('Session synced.');
+    } catch (error) {
+      if (mounted) showMessage(_syncError(error));
     }
   }
 
@@ -375,7 +443,7 @@ class _GymScreenState extends State<GymScreen> {
       await repo.deleteLog(log);
     } catch (_) {
       if (!mounted) return;
-      showError('Could not delete session. Refresh and try again.');
+      showMessage('Could not delete session. Refresh and try again.');
     }
   }
 
@@ -501,11 +569,11 @@ class _TermDialogState extends State<_TermDialog> {
     try {
       await widget.repo.addTerm(start, end, n, w);
       if (mounted) Navigator.pop(context);
-    } catch (_) {
+    } catch (failure) {
       if (!mounted) return;
       setState(() {
         saving = false;
-        error = 'Could not save term. Refresh and try again.';
+        error = _syncError(failure);
       });
     }
   }
