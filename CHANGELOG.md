@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1
+
+### Fixed
+
+- **Gym history.** Choose **Sync saved entries** in Gym and confirm your profile to upload older sessions and terms saved only on this device. Retrying skips matching entries. Conflicting terms stay on the device.
+- **Gym saves.** The app checks returned records against submitted values and shows more detail when Appwrite rejects a save.
+
+### Known issues
+
+- New saves have not been verified on the affected iPhone. The existing Appwrite permissions still allow public access to gym records.
+
 ## 1.7.0
 
 Adds personal and shared habits and syncs new gym entries across devices.
