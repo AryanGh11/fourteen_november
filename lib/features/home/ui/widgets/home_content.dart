@@ -73,6 +73,11 @@ class _HomeContent extends StatelessWidget {
           childAspectRatio: .92,
           children: [
             _QuickLink(
+              title: 'Habits',
+              icon: LucideIcons.listChecks,
+              onTap: () => context.push(RouteProvider.habits),
+            ),
+            _QuickLink(
               title: 'Gym',
               icon: LucideIcons.dumbbell,
               onTap: () => context.push(RouteProvider.gym),
