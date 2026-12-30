@@ -22,6 +22,10 @@ class AppwriteTables {
   static const String comments = 'comments';
   static const String generalStats = 'generalStats';
   static const String gifts = 'gifts';
+  static const String gymTerms = 'gym_terms';
+  static const String gymLogs = 'gym_logs';
+  static const String habits = 'habits';
+  static const String habitLogs = 'habitLogs';
   static const String moods = 'moods';
   static const String periods = 'periods';
   static const String posts = 'posts';

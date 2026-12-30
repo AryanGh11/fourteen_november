@@ -16,6 +16,7 @@ class HiveService {
   static final String commentsBoxKey = "commentsBox";
   static final String generalStatsBoxKey = "generalStatsBox";
   static final String moodsBoxKey = "moodsBox";
+  static final String habitsBoxKey = "habitsBox";
   static final String gymBoxKey = "gymBox";
   static final String periodsBoxKey = "periodsBox";
   static final String postsBoxKey = "postsBox";
@@ -44,6 +45,7 @@ class HiveService {
     await Hive.openBox<GeneralStats>(generalStatsBoxKey);
     await Hive.openBox<Mood>(moodsBoxKey);
     await Hive.openBox<Period>(periodsBoxKey);
+    await Hive.openBox(habitsBoxKey);
     await Hive.openBox(gymBoxKey);
     await Hive.openBox<Post>(postsBoxKey);
     await Hive.openBox<User>(usersBoxKey);

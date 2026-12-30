@@ -2,8 +2,10 @@ import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:fourteen_november/theme/app_colors.dart';
+import 'package:fourteen_november/features/user/user.dart';
 import 'package:fourteen_november/shared/default_app_bar.dart';
 import 'package:fourteen_november/services/hive/hive_service.dart';
+import 'package:fourteen_november/features/gym/data/gym_repository.dart';
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 DateTime _date(dynamic value) => DateTime.parse(value as String);
@@ -18,12 +20,37 @@ class GymScreen extends StatefulWidget {
 
 class _GymScreenState extends State<GymScreen> {
   final box = Hive.box(HiveService.gymBoxKey);
+  late final repo = GymRepository(box, UserProviderService().current?.id);
+  bool loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    setState(() => loading = true);
+    try {
+      await repo.refresh();
+    } catch (_) {
+      if (!mounted) return;
+      showError('Could not refresh gym data. Showing saved entries.');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void showError(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
+
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   List<Map> get terms =>
-      box.values.whereType<Map>().where((e) => e['type'] == 'term').toList()
+      repo.entries('term').toList()
         ..sort((a, b) => _date(b['start']).compareTo(_date(a['start'])));
   List<Map> get logs =>
-      box.values.whereType<Map>().where((e) => e['type'] == 'log').toList()
+      repo.entries('log').toList()
         ..sort((a, b) => _date(b['date']).compareTo(_date(a['date'])));
   Map? get current {
     final today = _day(DateTime.now());
@@ -39,11 +66,19 @@ class _GymScreenState extends State<GymScreen> {
             _within(_date(l['date']), _date(term['start']), _date(term['end'])),
       )
       .length;
-  String get id => DateTime.now().microsecondsSinceEpoch.toString();
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: DefaultAppBar(title: const Text('Gym')),
+    appBar: DefaultAppBar(
+      title: const Text('Gym'),
+      actions: [
+        IconButton(
+          onPressed: loading ? null : refresh,
+          tooltip: 'Refresh',
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
     body: ValueListenableBuilder<Box>(
       valueListenable: box.listenable(),
       builder: (context, _, _) {
@@ -114,7 +149,7 @@ class _GymScreenState extends State<GymScreen> {
                     ),
                   ],
                   TextButton(
-                    onPressed: _manageTerms,
+                    onPressed: loading ? null : _manageTerms,
                     child: const Text('Manage terms →'),
                   ),
                 ],
@@ -151,7 +186,7 @@ class _GymScreenState extends State<GymScreen> {
                           trailing: IconButton(
                             tooltip: 'Delete session',
                             icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _deleteLog(log),
+                            onPressed: loading ? null : () => _deleteLog(log),
                           ),
                         ),
                       ),
@@ -177,7 +212,7 @@ class _GymScreenState extends State<GymScreen> {
       },
     ),
     floatingActionButton: FloatingActionButton(
-      onPressed: _addLog,
+      onPressed: loading ? null : _addLog,
       backgroundColor: AppColors.secondary,
       child: const Icon(Icons.add),
     ),
@@ -310,12 +345,11 @@ class _GymScreenState extends State<GymScreen> {
       );
       return;
     }
-    final key = id;
-    await box.put(key, {
-      'type': 'log',
-      'id': key,
-      'date': _day(selected).toIso8601String(),
-    });
+    try {
+      await repo.addLog(selected);
+    } catch (_) {
+      if (mounted) showError('Could not save session. Refresh and try again.');
+    }
   }
 
   Future<void> _deleteLog(Map log) async {
@@ -336,32 +370,32 @@ class _GymScreenState extends State<GymScreen> {
         ],
       ),
     );
-    if (confirm == true) await box.delete(log['id']);
+    if (confirm != true) return;
+    try {
+      await repo.deleteLog(log);
+    } catch (_) {
+      if (!mounted) return;
+      showError('Could not delete session. Refresh and try again.');
+    }
   }
 
   void _manageTerms() => Navigator.of(
     context,
-  ).push(MaterialPageRoute(builder: (_) => _TermsScreen(box: box)));
+  ).push(MaterialPageRoute(builder: (_) => _TermsScreen(repo: repo)));
 }
 
 class _TermsScreen extends StatelessWidget {
-  const _TermsScreen({required this.box});
-  final Box box;
+  const _TermsScreen({required this.repo});
+  final GymRepository repo;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: DefaultAppBar(title: const Text('Gym terms')),
     body: ValueListenableBuilder<Box>(
-      valueListenable: box.listenable(),
+      valueListenable: repo.box.listenable(),
       builder: (context, _, _) {
-        final terms =
-            box.values
-                .whereType<Map>()
-                .where((e) => e['type'] == 'term')
-                .toList()
-              ..sort((a, b) => _date(b['start']).compareTo(_date(a['start'])));
-        final logs = box.values.whereType<Map>().where(
-          (e) => e['type'] == 'log',
-        );
+        final terms = repo.entries('term').toList()
+          ..sort((a, b) => _date(b['start']).compareTo(_date(a['start'])));
+        final logs = repo.entries('log');
         if (terms.isEmpty) {
           return const Center(child: Text('Add your first gym term.'));
         }
@@ -396,7 +430,7 @@ class _TermsScreen extends StatelessWidget {
     floatingActionButton: FloatingActionButton(
       onPressed: () => showDialog(
         context: context,
-        builder: (_) => _TermDialog(box: box),
+        builder: (_) => _TermDialog(repo: repo),
       ),
       backgroundColor: AppColors.secondary,
       child: const Icon(Icons.add),
@@ -406,8 +440,8 @@ class _TermsScreen extends StatelessWidget {
 }
 
 class _TermDialog extends StatefulWidget {
-  const _TermDialog({required this.box});
-  final Box box;
+  const _TermDialog({required this.repo});
+  final GymRepository repo;
   @override
   State<_TermDialog> createState() => _TermDialogState();
 }
@@ -418,6 +452,7 @@ class _TermDialogState extends State<_TermDialog> {
   final total = TextEditingController(text: '12');
   final weekly = TextEditingController(text: '3');
   String? error;
+  bool saving = false;
   @override
   void dispose() {
     total.dispose();
@@ -451,9 +486,8 @@ class _TermDialogState extends State<_TermDialog> {
       setState(() => error = 'Enter valid dates and positive session counts.');
       return;
     }
-    final overlaps = widget.box.values
-        .whereType<Map>()
-        .where((e) => e['type'] == 'term')
+    final overlaps = widget.repo
+        .entries('term')
         .any(
           (t) =>
               !end.isBefore(_date(t['start'])) &&
@@ -463,16 +497,17 @@ class _TermDialogState extends State<_TermDialog> {
       setState(() => error = 'Terms cannot overlap.');
       return;
     }
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    await widget.box.put(id, {
-      'type': 'term',
-      'id': id,
-      'start': start.toIso8601String(),
-      'end': end.toIso8601String(),
-      'total': n,
-      'weekly': w,
-    });
-    if (mounted) Navigator.pop(context);
+    setState(() => saving = true);
+    try {
+      await widget.repo.addTerm(start, end, n, w);
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        error = 'Could not save term. Refresh and try again.';
+      });
+    }
   }
 
   @override
@@ -522,7 +557,10 @@ class _TermDialogState extends State<_TermDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(onPressed: save, child: const Text('Save term')),
+      FilledButton(
+        onPressed: saving ? null : save,
+        child: const Text('Save term'),
+      ),
     ],
   );
 }
