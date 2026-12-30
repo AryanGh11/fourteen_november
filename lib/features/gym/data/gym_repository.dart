@@ -5,14 +5,50 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:fourteen_november/services/appwrite/appwrite_service.dart';
 import 'package:fourteen_november/services/appwrite/appwrite_constants.dart';
 
+class GymRemote {
+  const GymRemote();
+
+  Future<Map<String, Map>> fetch(String table) async => {
+    for (final row in await AppwriteService.listAllRows(table))
+      row.$id: row.data,
+  };
+
+  Future<Map> create(String table, String id, Map data) async {
+    final db = AppwriteService.I.tablesDB;
+    try {
+      return (await db.createRow(
+        databaseId: AppwriteConstants.databaseId,
+        tableId: table,
+        rowId: id,
+        data: data,
+      )).data;
+    } on AppwriteException catch (error) {
+      // The first request may have succeeded before the connection dropped.
+      if (error.code != 409) rethrow;
+      return (await db.getRow(
+        databaseId: AppwriteConstants.databaseId,
+        tableId: table,
+        rowId: id,
+      )).data;
+    }
+  }
+}
+
 class GymRepository {
-  GymRepository(this.box, this.userId);
+  GymRepository(this.box, this.userId, {this.remote = const GymRemote()});
+  final GymRemote remote;
   final Box box;
   final String? userId;
   static const _database = AppwriteConstants.databaseId;
   bool _busy = false;
 
-  // Older device-only entries have no owner. Never upload or prune them.
+  // Only an explicit import can assign older, unowned entries to a profile.
+  Iterable<Map> get localOnly => box.values.whereType<Map>().where(
+    (row) =>
+        row['userId'] == null &&
+        (row['type'] == 'term' || row['type'] == 'log'),
+  );
+
   Iterable<Map> entries(String type) => box.values.whereType<Map>().where(
     (row) =>
         row['type'] == type &&
@@ -31,14 +67,16 @@ class GymRepository {
 
   String _key(String type, String id) => 'gym:$userId:$type:$id';
 
-  Future<void> refresh() => _run((user) async {
+  Future<void> refresh() => _run(_refresh);
+
+  Future<void> _refresh(String user) async {
     final fresh = <String, Map>{};
     for (final table in [AppwriteTables.gymTerms, AppwriteTables.gymLogs]) {
       final type = table == AppwriteTables.gymTerms ? 'term' : 'log';
-      for (final row in await AppwriteService.listAllRows(table)) {
-        if (row.data['userId'] != user) continue;
-        final key = _key(type, row.$id);
-        fresh[key] = cacheEntry(type, key, row.$id, row.data);
+      for (final row in (await remote.fetch(table)).entries) {
+        if (row.value['userId'] != user) continue;
+        final key = _key(type, row.key);
+        fresh[key] = cacheEntry(type, key, row.key, row.value);
       }
     }
     final stale = box.keys
@@ -51,7 +89,7 @@ class GymRepository {
         .toList();
     await box.putAll(fresh);
     await box.deleteAll(stale);
-  });
+  }
 
   static Map<String, dynamic> cacheEntry(
     String type,
@@ -95,24 +133,61 @@ class GymRepository {
       });
 
   Future<void> _create(String type, Map<String, dynamic> fields) =>
-      _run((user) async {
-        final term = type == 'term';
-        final data = {'userId': user, ...fields};
-        // Concurrent attempts for the same day must compete for one row.
-        final id = sha256
-            .convert(utf8.encode('$user:${fields[term ? 'start' : 'date']}'))
-            .toString()
-            .substring(0, 32);
-        final key = _key(type, id);
-        final entry = cacheEntry(type, key, id, data);
-        await AppwriteService.I.tablesDB.createRow(
-          databaseId: _database,
-          tableId: term ? AppwriteTables.gymTerms : AppwriteTables.gymLogs,
-          rowId: id,
-          data: data,
-        );
-        await box.put(key, entry);
-      });
+      _run((user) => _upload(user, type, fields));
+
+  Future<void> _upload(
+    String user,
+    String type,
+    Map<String, dynamic> fields,
+  ) async {
+    final term = type == 'term';
+    final data = {'userId': user, ...fields};
+    final id = sha256
+        .convert(utf8.encode('$user:${fields[term ? 'start' : 'date']}'))
+        .toString()
+        .substring(0, 32);
+    final key = _key(type, id);
+    final entry = cacheEntry(type, key, id, data);
+    final saved = await remote.create(
+      term ? AppwriteTables.gymTerms : AppwriteTables.gymLogs,
+      id,
+      data,
+    );
+    if (!data.keys.every((k) => saved[k] == data[k])) {
+      throw StateError('Gym row differs from the submitted entry');
+    }
+    await box.put(key, entry);
+  }
+
+  Future<void> importLocal() => _run((user) async {
+    await _refresh(user);
+    for (final row in localOnly.toList()) {
+      final type = row['type'] as String;
+      final term = type == 'term';
+      final fields = <String, dynamic>{
+        for (final key in term ? ['start', 'end'] : ['date'])
+          key: day(DateTime.parse(row[key])),
+        if (term) ...{'total': row['total'], 'weekly': row['weekly']},
+      };
+      final matches = entries(type).where(
+        (other) =>
+            other['userId'] == user &&
+            (term
+                ? other['start'].compareTo(fields['end']) <= 0 &&
+                      other['end'].compareTo(fields['start']) >= 0
+                : other['date'] == fields['date']),
+      );
+      if (matches.isEmpty) {
+        await _upload(user, type, fields);
+      } else if (!matches.any(
+        (other) => fields.keys.every((k) => other[k] == fields[k]),
+      )) {
+        // Preserve conflicting terms for the owner to resolve.
+        continue;
+      }
+      await box.delete(row['id']);
+    }
+  });
 
   Future<void> deleteLog(Map log) async {
     if (log['userId'] == null) return box.delete(log['id']);
