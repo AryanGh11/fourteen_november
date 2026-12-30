@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:fourteen_november/features/gift/gift.dart';
 import 'package:fourteen_november/features/post/post.dart';
 import 'package:fourteen_november/features/stats/stats.dart';
+import 'package:fourteen_november/features/habits/habits.dart';
 import 'package:fourteen_november/features/period/period.dart';
 import 'package:fourteen_november/features/profile/profile.dart';
 import 'package:fourteen_november/features/weather/weather.dart';
@@ -26,6 +27,11 @@ final appRouter = GoRouter(
       builder: (context, state) {
         return MoodScreen();
       },
+    ),
+
+    GoRoute(
+      path: RouteProvider.habits,
+      builder: (context, state) => const HabitsScreen(),
     ),
 
     GoRoute(

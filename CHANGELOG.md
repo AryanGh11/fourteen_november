@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.0
+
+Adds personal and shared habits and syncs new gym entries across devices.
+
+### Added
+
+- **Habits.** Set daily goals, weekly targets or custom schedules. Track a habit privately on your device, share one goal or check in individually.
+- **Progress and reminders.** Review streaks and history, correct past check-ins, skip a day and schedule local reminders.
+
+### Changed
+
+- **Gym.** New terms and attendance records sync through Appwrite for the selected profile. Older device-only entries stay on that device.
+
+### Known issues
+
+- Shared habits and gym entries require a connection to save. The current backend permissions do not restrict access to the couple.
+- Simultaneous habit edits can overwrite each other. Pull to refresh if a partner's progress looks out of date.
+- Check the selected date before recording past progress or leaving the details screen open across midnight.
+- On small screens the add button can cover part of the last habit. Scroll to see the full card.
+
 ## 1.6.0
 
 Adds a personal gym attendance tracker.

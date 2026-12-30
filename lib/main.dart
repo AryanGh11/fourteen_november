@@ -3,6 +3,7 @@ import 'package:fourteen_november/theme/app_theme.dart';
 import 'package:fourteen_november/features/splash/splash.dart';
 import 'package:fourteen_november/core/router/app_router.dart';
 import 'package:fourteen_november/core/bootstrap/app_initializer.dart';
+import 'package:fourteen_november/features/habits/data/habit_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,14 +18,27 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
-
+    WidgetsBinding.instance.addObserver(this);
     _initialize();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_initialized && state == AppLifecycleState.resumed) {
+      HabitRepository.current()?.reschedule();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   @override
@@ -53,6 +67,7 @@ class _MyAppState extends State<MyApp> {
     while (true) {
       try {
         await AppInitializer.init();
+        HabitRepository.current()?.reschedule();
 
         if (!mounted) return;
 
